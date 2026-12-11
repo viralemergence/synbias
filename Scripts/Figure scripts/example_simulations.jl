@@ -10,7 +10,7 @@ using Gadfly
 
 interaction_scores = CSV.read("Data/interaction_scores.csv", DataFrame)
 input_df = @chain CSV.read("Data/simulation_round7_input.csv", DataFrame) begin
-    @mutate(sim = 1:15000)
+    @mutate(sim = 1:30000)
     @left_join(interaction_scores, sim)
     @mutate(
         competition_score = total_competition/(strains^2),

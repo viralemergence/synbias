@@ -24,7 +24,7 @@ using Shapley
 using CategoricalArrays
 using Arrow
 Random.seed!(18)
-n_sims = 15000
+n_sims = 30000
 ```
 
 # Simulation setup
@@ -37,22 +37,21 @@ The following parameters will change across simulations and will be sampled in a
 2.  Competition:facilitation ratio, 0.1 - 0.9
 3.  Number of strains, 5 - 50
 4.  Proportion of the population sampled, 0 - 1
-5.  False negative rate, 0 - 0.5
-6.  Disease-induced mortality, 0 - 0.5
-7.  Transmission, 0 - 0.1
-8.  Latency, 1 - 20
-9.  Recovery, 0 - 0.1
+5.  Disease-induced mortality, 0 - 0.5
+6.  Transmission, 0 - 0.1
+7.  Latency, 1 - 20
+8.  Recovery, 0 - 0.1
 
 ```{julia variables}
-plan, _ = LHCoptim(n_sims, 9, 10)
+plan, _ = LHCoptim(n_sims, 8, 10)
 scaled_plan = scaleLHC(plan, [(0, 0.5), (0.1, 0.9), (5, 50), (0, 1),
-    (0, 0.5), (0, 0.5), (0, 0.1), (1, 20), (0, 0.1)])
+    (0, 0.5), (0, 0.1), (1, 20), (0, 0.1)])
 ```
 
 The following parameters will remain constant across all simulations:
 
 1.  Priority effects (all simulations will have priority effects)
-2.  False positive rate (0 across all simulations)
+2.  False positive rate and false negative rate (0 across all simulations)
 3.  Initial population size (1000 individuals)
 4.  Baseline host mortality (always 0)
 5.  Host fecundity (always 0)
@@ -72,11 +71,11 @@ input_df = DataFrame(
     priority_effects=trues(n_sims),
     strains=round.(Int, scaled_plan[:, 3]),
     proportion_sampled=scaled_plan[:, 4],
-    false_negative=scaled_plan[:, 5],
-    disease_mortality=scaled_plan[:, 6],
-    transmission=scaled_plan[:, 7],
-    latency=scaled_plan[:, 8],
-    recovery=scaled_plan[:, 9],
+    false_negative=zeros(n_sims),
+    disease_mortality=scaled_plan[:, 5],
+    transmission=scaled_plan[:, 6],
+    latency=scaled_plan[:, 7],
+    recovery=scaled_plan[:, 8],
 )
 CSV.write("Data/simulation_round7_input.csv", input_df)
 matrices = create_interaction_matrix(input_df)
@@ -208,15 +207,15 @@ CSV.write("Data/round7_si_output.csv",
 
 # Analysis
 
-## Distribution of Error rates
+## Distribution of species detection
 
-There are error rates in the detection of strains. How are they distributed?
+There is variation in the number of parasite species detected across simulations, and I want to see how this looks for the SEIR simulations:
 
 ```{julia analysis dataset}
 # Read the data back in
 input_parameters = CSV.read("Data/simulation_round7_input.csv", DataFrame)
 input_parameters.sim = 1:nrow(input_parameters)
-simulation_output_seir = CSV.read("Data/simulation_round7_output.csv", DataFrame, header=false)
+simulation_output_seir = CSV.read("Data/round7_seir_output.csv", DataFrame, header=false)
 simulation_output_seir.sim = 1:nrow(simulation_output_seir)
 simulation_output_seir = @chain simulation_output_seir begin
     @pivot_longer(cols = 1:100,
@@ -224,7 +223,6 @@ simulation_output_seir = @chain simulation_output_seir begin
         values_to = "Detections")
     transform!(:timestep => ByRow(x -> parse(Int, replace(x, "Column" => ""))) => :timestep)
     @left_join(input_parameters, sim) # add input parameters
-    @mutate(error_rate = abs(strains - Detections) / strains) # calculate error rate
 end
 
 for col in names(simulation_output_seir)
@@ -235,18 +233,17 @@ for col in names(simulation_output_seir)
 end
 
 p1 = Gadfly.plot(
-    DataFrame(error_rate = collect(skipmissing(simulation_output_seir.error_rate))),
+    DataFrame(error_rate = collect(skipmissing(simulation_output_seir.Detections))),
     x = :error_rate,
     Geom.histogram(bincount = 50),
     Scale.y_log10,
-    Guide.xlabel("Error Rate"),
+    Guide.xlabel("Number of Parasite Species Observed"),
     Guide.ylabel("Count"),
-    Guide.title("Error rates in parasite species detection: SEIR simulations"),
-    Coord.cartesian(xmax = 1.0),
+    Guide.title("Observed Parasite Richness: SEIR simulations"),
     Theme(default_color = "#990099")
 )
 
-p1 |> PNG("Figures/supp_fig1b_errors.png", 6inch, 4.5inch)
+p1 |> PNG("Figures/supp_fig1b_detections.png", 6inch, 4.5inch)
 ```
 
 Let's see how this looks for the SI simulation results:
@@ -263,7 +260,6 @@ simulation_output_si = @chain simulation_output_si begin
         values_to = "Detections")
     transform!(:timestep => ByRow(x -> parse(Int, replace(x, "Column" => ""))) => :timestep)
     @left_join(input_parameters, sim) # add input parameters
-    @mutate(error_rate = abs(strains - Detections) / strains) # calculate error rate
 end
 
 for col in names(simulation_output_si)
@@ -274,18 +270,17 @@ for col in names(simulation_output_si)
 end
 
 p2 = Gadfly.plot(
-    DataFrame(error_rate = collect(skipmissing(simulation_output_si.error_rate))),
+    DataFrame(error_rate = collect(skipmissing(simulation_output_si.Detections))),
     x = :error_rate,
     Geom.histogram(bincount = 50),
     Scale.y_log10,
-    Guide.xlabel("Error Rate"),
+    Guide.xlabel("Number of Parasite Species Observed"),
     Guide.ylabel("Count"),
-    Guide.title("Error rates in parasite species detection: SI simulations"),
-    Coord.cartesian(xmax = 1.0),
+    Guide.title("Observed Parasite Richness: SI simulations"),
     Theme(default_color = "#009900")
 )
 
-p2 |> PNG("Figures/supp_fig1a_errors.png", 6inch, 4.5inch)
+p2 |> PNG("Figures/supp_fig1a_detections.png", 6inch, 4.5inch)
 ```
 
 ## Sensitivity Analysis
@@ -300,7 +295,7 @@ library(stringr)
 library(vip)
 library(future)
 plan(multicore)
-n_sims <- 15000
+n_sims <- 30000
 
 input_parameters <- fread(here("Data/simulation_round7_input.csv"))[, -c("priority_effects")][, sim := 1:n_sims]
 interaction_scores <- fread(here("Data/interaction_scores.csv"))
@@ -310,9 +305,8 @@ simulation_output_seir <- fread(here("Data/round7_seir_output.csv"))[, sim := 1:
     merge(x = _, y = input_parameters, by = "sim") |>
     merge(x = _, y = interaction_scores, by = "sim") |>
     _[, competition_score := total_competition/(strains^2)] |>
-    _[, facilitation_score := total_facilitation/(strains^2)] |>
-    _[, error_rate := abs(strains - Detections) / strains]
-synbias_split <- initial_split(simulation_output_seir[, -c("sim", "Detections")], strata = error_rate)
+    _[, facilitation_score := total_facilitation/(strains^2)]
+synbias_split <- initial_split(simulation_output_seir[, -c("sim")], strata = Detections)
 synbias_train <- training(synbias_split)
 synbias_test <- testing(synbias_split)
 tune_spec_seir <- boost_tree(
@@ -329,7 +323,7 @@ tune_spec_seir <- boost_tree(
 # synbias_folds <- vfold_cv(synbias_train, 4)
 # synbias_res <- workflow() |>
 #     add_model(tune_spec) |>
-#     add_formula(error_rate ~ cf_ratio * interaction_strength + timestep + strains + proportion_sampled + false_negative + disease_mortality + transmission + latency + recovery) |>
+#     add_formula(error_rate ~ cf_ratio * interaction_strength + timestep + strains + proportion_sampled + disease_mortality + transmission + latency + recovery) |>
 #     tune_grid(
 #         resamples = synbias_folds
 #     )
@@ -346,7 +340,7 @@ best_tree_seir <- list(
 )
 final_wf_seir <- workflow() |>
     add_model(tune_spec_seir) |>
-    add_formula(error_rate ~ competition_score + facilitation_score + timestep + strains + proportion_sampled + disease_mortality + transmission + latency + recovery) |>
+    add_formula(Detections ~ competition_score + facilitation_score + timestep + strains + proportion_sampled + disease_mortality + transmission + latency + recovery) |>
     finalize_workflow(best_tree_seir)
 final_fit_seir <- final_wf_seir %>%
     last_fit(synbias_split)
@@ -361,8 +355,6 @@ final_fit_seir |>
     extract_fit_parsnip() %>%
     vip()
 ```
-
-In the end, a very interesting result. The strong effects of timestep, number of strains, false negative rate, and proportion sampled were expected. It's interesting that facilitation score (total facilitation divided by the number of pairwise interactions) and the competition score (total competition divided by the number of pairwise interactions) are both more important than transmission in the detectability of strains.
 
 ```{r sensitivity_analysis_si}
 library(data.table)
@@ -380,9 +372,8 @@ simulation_output_si <- fread(here("Data/round7_si_output.csv"))[, sim := 1:n_si
     merge(x = _, y = input_parameters, by = "sim") |>
     merge(x = _, y = interaction_scores, by = "sim") |>
     _[, competition_score := total_competition/(strains^2)] |>
-    _[, facilitation_score := total_facilitation/(strains^2)] |>
-    _[, error_rate := abs(strains - Detections) / strains]
-si_split <- initial_split(simulation_output_si[, -c("sim", "Detections", "cf_ratio", "interaction_strength")], strata = error_rate)
+    _[, facilitation_score := total_facilitation/(strains^2)]
+si_split <- initial_split(simulation_output_si[, -c("sim", "cf_ratio", "interaction_strength")], strata = Detections)
 si_train <- training(si_split)
 si_test <- testing(si_split)
 tune_spec_si <- boost_tree() |>
@@ -400,7 +391,7 @@ best_tree_si <- list(
 )
 final_wf_si <- workflow() |>
     add_model(tune_spec_si) |>
-    add_formula(error_rate ~ competition_score + facilitation_score + timestep + strains + proportion_sampled + disease_mortality + transmission) |>
+    add_formula(Detections ~ competition_score + facilitation_score + timestep + strains + proportion_sampled + disease_mortality + transmission) |>
     finalize_workflow(best_tree_si)
 final_fit_si <- final_wf_si %>%
     last_fit(si_split)
@@ -416,13 +407,11 @@ final_fit_si |>
     vip()
 ```
 
-Intriguingly, competition and facilitation scores are low importance in the frequency-dependent SI simulations, as are all the epidemiological parameters. The most important parameters are number of strains, and timestep.
-
 Let's examine these results more closely using plots of Shapley values.
 
 ```{r shapley_plots_seir}
 # Create the model matrix using the same formula as workflow
-formula_seir <- error_rate ~ competition_score + facilitation_score + timestep + strains + proportion_sampled + disease_mortality + transmission + latency + recovery
+formula_seir <- Detections ~ competition_score + facilitation_score + timestep + strains + proportion_sampled + disease_mortality + transmission + latency + recovery
 train_matrix_seir <- synbias_test |>
     slice_sample(prop = 0.1) |>
     model.matrix(object = formula_seir, data = _) |>
@@ -441,7 +430,7 @@ shapley_data_seir <- shap.values(xgb_model_seir, as.matrix(train_matrix_seir))
 shap_long_seir <- shap.prep(shap_contrib = shapley_data_seir$shap_score, X_train = train_matrix_seir)
 shap.plot.summary(shap_long_seir)
 
-source(here("Scripts/shapley_plots.R"))
+source(here("Scripts/Figure scripts/shapley_plots.R"))
 library(patchwork)
 p1 <- partial.dependence.plot(
   colnames(train_matrix_seir),
@@ -468,13 +457,12 @@ We're replicating results from the simpler simulations of previous rounds here.
 
 ```{r shapley_plots_si}
 # Create the model matrix using the same formula as workflow
-formula_si <- error_rate ~
+formula_si <- Detections ~
   competition_score +
     facilitation_score +
     timestep +
     strains +
     proportion_sampled +
-    # false_negative +
     disease_mortality +
     transmission
 train_matrix_si <- si_test |>
@@ -487,7 +475,6 @@ var_names <- c(
   "Timestep",
   "Strains",
   "Prop. Sampled",
-  # "False Negative",
   "Disease Mortality",
   "Transmission"
 )
@@ -505,7 +492,7 @@ shap_long_si <- shap.prep(
   X_train = train_matrix_si
 )
 shap.plot.summary(shap_long_si)
-source(here("Scripts/shapley_plots.R"))
+source(here("Scripts/Figure scripts/shapley_plots.R"))
 
 p2 <- partial.dependence.plot(
   colnames(train_matrix_si),
@@ -517,7 +504,6 @@ p2 <- partial.dependence.plot(
     "#A2CEAAFF",
     "#638B66FF",
     "#BFBB60FF",
-    # "#F47942FF",
     "#FBB04EFF",
     "#B66353FF"
   ),
